@@ -1,8 +1,10 @@
 mod chemistry;
+mod rendering;
 use macroquad::prelude::*;
 use chemistry::atom::Atom;
 use chemistry::bond::Bond;
 use chemistry::bond::BondOrder;
+use rendering::molecule_view::draw_molecule;
 use chemistry::molecule::Molecule;
 use elements_rs::{Element as RsElement, Electronegativity as RsElectronegativity, AtomicNumber as RsAtomicNumber, ValenceElectrons as RsValenceElectrons, BondsNumber as RsBondsNumber};
 use std::str::FromStr;
@@ -42,9 +44,14 @@ async fn main() {
 
     };
 
-    (&mut water).add_bond(0, 1, chemistry::bond::BondOrder::Single).unwrap();
-    (&mut water).add_bond(0, 2, chemistry::bond::BondOrder::Single).unwrap();
-    
+    match water.validate() {
+        Ok(_) => println!("Water molecule is valid"),
+        Err(errors) => {
+            for error in errors {
+                println!("Error: {}", error);
+            }
+        }
+    }
     
     loop {
         let mut r = 5.0;
@@ -64,27 +71,9 @@ async fn main() {
 
         set_camera(&camera);
         let time = get_time();
-
-        for atom in &water.atoms {
-            let p = atom.position;
-            match atom.element {
-                RsElement::H => draw_sphere(vec3(p[0], p[1], p[2]), 0.186, None, GRAY),
-                RsElement::O => draw_sphere(vec3(p[0], p[1], p[2]), 0.396, None, RED),
-                _ => draw_sphere(vec3(p[0], p[1], p[2]), 0.5, None, GRAY)
-            }
-        }
-        for bond in &water.bonds {
-            for range in 0..20 {
-                let a = &water.atoms[bond.atoms[0]];
-                let b = &water.atoms[bond.atoms[1]];
-                let p1 = vec3(a.position[0], a.position[1], a.position[2]);
-                let p2 = vec3(b.position[0], b.position[1], b.position[2]);
-                let t = range as f32 / 20.0;
-                let p = p1.lerp(p2, t);
-                draw_sphere(p, 0.05, None, BLACK);
-            }
-        }
+        
         draw_grid(10, 1.0, BLACK, GRAY);
+        draw_molecule(&water);
 
         set_default_camera();
 

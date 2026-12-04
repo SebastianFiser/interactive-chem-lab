@@ -1,3 +1,5 @@
+use elements_rs::BondsNumber;
+
 use crate::chemistry::atom::Atom;
 use crate::chemistry::bond::{Bond, BondOrder};
 
@@ -20,4 +22,39 @@ impl Molecule {
         });
         Ok(())
     }
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut counts = vec![0u8; self.atoms.len()];
+
+        for bond in &self.bonds {
+            let value = match bond.bond_order {
+                BondOrder::Single => 1,
+                BondOrder::Double => 2,
+                BondOrder::Triple => 3,
+            };
+            counts[bond.atoms[0]] += value;
+            counts[bond.atoms[1]] += value;
+        }
+
+        let mut errors: Vec<String> = Vec::new();
+        for (i, atom) in self.atoms.iter().enumerate() {
+            let (min, max) = atom.element.number_of_bonds();
+            if counts[i] < min || counts[i] > max {
+                errors.push(format!(
+                    "Atom {} has {} bonds, but should have between {} and {} bonds",
+                    atom.element.symbol(),
+                    counts[i],
+                    min,
+                    max
+                ));
+            }
+        }
+
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+        
+    } 
 }
