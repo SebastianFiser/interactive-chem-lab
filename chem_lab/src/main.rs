@@ -11,48 +11,31 @@ use std::str::FromStr;
 
 #[macroquad::main("Chemlab")]
 async fn main() {
-    let hyd_r = 0.96;
-    let half_ang = 104.5_f32.to_radians() / 2.0;
-    let hyd_y = hyd_r * half_ang.cos();
-    let hyd_x = hyd_r * half_ang.sin();
-
-    let mut water = Molecule {
+    
+    let mut car_dioxide = Molecule {
         atoms: vec![
-            Atom {
-                element: RsElement::O,
-                position: [0.0, 0.0, 0.0]
-            },
-            Atom {
-                element: RsElement::H,
-                position: [hyd_x, hyd_y, 0.0]
-            },
-            Atom {
-                element: RsElement::H,
-                position: [-hyd_x, hyd_y, 0.0]
-            }
+            Atom { element: RsElement::C, position: [0.0, 0.0, 0.0] },
+            Atom { element: RsElement::O, position: [1.16, 0.0, 0.0] },
+            Atom { element: RsElement::O, position: [-1.16, 0.0, 0.0] },    
         ],
         bonds: vec![
-            Bond {
-                atoms: [0, 1],
-                bond_order: chemistry::bond::BondOrder::Single
-            },
-            Bond {
-                atoms: [0, 2],
-                bond_order: chemistry::bond::BondOrder::Single
-            }
-        ]
-
+            Bond { atoms: [0, 1], bond_order: BondOrder::Double },
+            Bond { atoms: [0, 2], bond_order: BondOrder::Double }
+        ],
     };
 
-    match water.validate() {
-        Ok(_) => println!("Water molecule is valid"),
-        Err(errors) => {
-            for error in errors {
-                println!("Error: {}", error);
-            }
+    let validation = car_dioxide.validate();
+
+    let layout_ok = if let Some(positions) = car_dioxide.layout() {
+        for (atom, p) in car_dioxide.atoms.iter_mut().zip(positions) {
+            atom.position = p.to_array();
         }
-    }
-    
+        true
+    } else {
+        false
+    };
+
+
     loop {
         let mut r = 5.0;
         let mut speed = 0.5;
@@ -73,9 +56,25 @@ async fn main() {
         let time = get_time();
         
         draw_grid(10, 1.0, BLACK, GRAY);
-        draw_molecule(&water);
-
+        draw_molecule(&car_dioxide);
+    
         set_default_camera();
+
+        draw_text(&format!("{} FPS", get_fps()), 10.0, 120.0, 24.0, DARKGRAY);
+        match &validation {
+            Ok(_) => {
+                draw_text("Molecule is valid", 10.0, 20.0, 20.0, GREEN);
+            },
+            Err(errors) => {
+                draw_text("Molecule is invalid:", 10.0, 20.0, 20.0, RED);
+                for (i, error) in errors.iter().enumerate() {
+                    draw_text(error, 10.0, 40.0 + i as f32 * 20.0, 20.0, RED);
+                }
+            }
+        }
+        if !layout_ok {
+            draw_text("Molecule layout failed", 10.0, 60.0, 20.0, RED);
+        }
 
         next_frame().await
     }

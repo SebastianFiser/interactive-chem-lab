@@ -8,3 +8,9 @@ edition = "2021"
 [dependencies]
 elements_rs = "0.2.9"
 macroquad = "0.4.16"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

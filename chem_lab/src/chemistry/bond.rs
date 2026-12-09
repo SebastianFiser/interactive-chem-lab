@@ -10,3 +10,13 @@ pub enum BondOrder {
     Double,
     Triple
 }
+
+impl BondOrder {
+    pub fn value(self) -> u8 {
+        match self {
+            BondOrder::Single => 1,
+            BondOrder::Double => 2,
+            BondOrder::Triple => 3
+        }
+    }
+}
