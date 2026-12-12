@@ -1,11 +1,15 @@
 use elements_rs::BondsNumber;
 use macroquad::prelude::Vec3;
+use crate::chemistry::geometry::domain_directions;
 use crate::chemistry::geometry::{electron_domains, lone_pairs, place_neighbors};
 use elements_rs::ValenceElectrons;
 use crate::chemistry::atom::covalent_radius;
 
 use crate::chemistry::atom::Atom;
 use crate::chemistry::bond::{Bond, BondOrder};
+
+use std::collections::VecDeque;
+use super::vec3::*;
 
 pub struct Molecule {
     pub atoms: Vec<Atom>,
@@ -118,5 +122,258 @@ impl Molecule {
         println!("{}", a.dot(b).acos().to_degrees()); 
         Some(positions)
 
+    }
+
+    pub fn neighbors_of(&self, index: usize) -> Vec<usize> {
+        self.bonds
+            .iter()
+            .filter_map(|bond| {
+                let [a, b] = bond.atoms;
+                if a == index {
+                    Some(b)
+                } else if b == index {
+                    Some(a)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub fn layout_bfs(&self, root: usize) -> Vec<Option<V3>> {
+        let n = self.atoms.len();
+        let mut positions: Vec<Option<V3>> = vec![None; n];
+        let mut parent: Vec<Option<usize>> = vec![None; n];
+        let mut queue = VecDeque::new();
+
+        positions[root] = Some([0.0, 0.0, 0.0]);
+        queue.push_back(root);
+
+        while let Some(cur) = queue.pop_front() {
+            let cur_pos = positions[cur].unwrap();
+
+            let all_neighbors = self.neighbors_of(cur);
+            let children: Vec<usize> = all_neighbors
+                .iter()
+                .copied()
+                .filter(|&i| positions[i].is_none())
+                .collect();
+
+            if children.is_empty() {
+                continue;
+            }
+
+            let domains = electron_domains(
+                all_neighbors.len(),
+                self.atoms[cur].element.valence_electrons(),
+                self.bond_order_sum_of(cur),
+            );
+
+            let Some(dirs) = domain_directions(domains) else { continue };
+            let mut dirs: Vec<V3> = dirs.into_iter().map(|d| [d.x, d.y, d.z]).collect();
+
+            squeeze_lone_pairs(&mut dirs, all_neighbors.len(), domains);
+
+            if let Some(p) = parent[cur] {
+                let to_parent = sub(positions[p].unwrap(), cur_pos);
+                let (axis, angle) = rotation_aligning(dirs[0], to_parent);
+                for d in dirs.iter_mut() {
+                    *d = rotate_around(*d, axis, angle);
+                }
+            }
+
+            let skip = if parent[cur].is_some() { 1 } else { 0 };
+
+            for (&child, &dir) in children.iter().zip(dirs.iter().skip(skip)) {
+                let len = covalent_radius(self.atoms[cur].element.symbol()).unwrap_or(0.0)
+                    + covalent_radius(self.atoms[child].element.symbol()).unwrap_or(0.0);
+
+                positions[child] = Some(add(cur_pos, scale(normalize(dir), len)));
+                parent[child] = Some(cur);
+                queue.push_back(child);
+            }
+        }
+        positions
+    }
+
+    pub fn bond_order_sum_of(&self, index: usize) -> u8 {
+        self.bonds
+            .iter()
+            .filter(|b| b.atoms.contains(&index))
+            .map(|b| match b.bond_order {
+                BondOrder::Single => 1,
+                BondOrder::Double => 2,
+                BondOrder::Triple => 3,
+            })
+            .sum()
+    }
+
+    pub fn apply_layout(&mut self, root: usize) {
+        let positions = self.layout_bfs(root);
+        for (atom, pos) in self.atoms.iter_mut().zip(positions) {
+            if let Some(p) = pos {
+                atom.position = p;
+            }
+        }
+    }
+
+    pub fn center(&mut self) {
+        let n = self.atoms.len() as f32;
+        let mut c = [0.0f32; 3];
+        for a in &self.atoms {
+            for i in 0..3 { c[i] += a.position[i] / n; }
+        }
+        for a in &mut self.atoms {
+            for i in 0..3 { a.position[i] -= c[i]; }
+        }
+    }
+    
+}
+
+fn squeeze_lone_pairs(dirs: &mut [V3], bonded: usize, domains: usize) {
+    if domains != 4 {
+        return;
+    }
+    let lone = domains - bonded;
+    let target_deg = match (bonded, lone) {
+        (2, 2) => 104.5_f32,
+        (3, 1) => 107.0_f32,
+        _ => return,
+    };
+    let target = target_deg.to_radians();
+
+    let sum = dirs[..bonded].iter().fold([0.0; 3], |acc, &d| add(acc, d));
+    let axis = normalize(sum);
+
+    let phi = if bonded == 2 {
+        target / 2.0
+    } else {
+        ((target.cos() + 0.5) / 1.5).sqrt().acos()
+    };
+
+    for d in dirs[..bonded].iter_mut() {
+        let along = dot(*d, axis);
+        let perp = normalize(sub(*d, scale(axis, along)));
+        *d = add(scale(axis, phi.cos()), scale(perp, phi.sin()));
+    }
+}
+
+#[cfg(test)]
+mod bfs_tests {
+    use super::*;
+    use crate::chemistry::vec3::*;
+    use elements_rs::Element;
+
+    fn angle_deg(a: V3, center: V3, b: V3) -> f32 {
+        let u = normalize(sub(a, center));
+        let v = normalize(sub(b, center));
+        dot(u, v).clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    fn ethane() -> Molecule {
+        let c = || Atom { element: Element::C, position: [0.0; 3] };
+        let h = || Atom { element: Element::H, position: [0.0; 3] };
+        
+        let mut m = Molecule { atoms: vec![c(), c(), h(), h(), h(), h(), h(), h()], bonds: vec![] };
+    
+        m.add_bond(0, 1, BondOrder::Single).unwrap();
+        for hh in [2, 3, 4] { m.add_bond(0, hh, BondOrder::Single).unwrap(); }
+        for hh in [5, 6, 7] { m.add_bond(1, hh, BondOrder::Single).unwrap(); }
+        m
+    }
+
+    #[test]
+    fn ethane_all_atoms_placed() {
+        let m = ethane();
+        let pos = m.layout_bfs(0);
+        assert!(pos.iter().all(|p| p.is_some()));
+        assert!(pos.iter().flatten().all(|p| p.iter().all(|x| x.is_finite())));
+    }
+
+    #[test]
+    fn ethane_tetrahedral_at_second_carbon() {
+        let m = ethane();
+        let pos: Vec<V3> = m.layout_bfs(0).into_iter().map(|p| p.unwrap()).collect();
+
+        for hh in [5, 6, 7] {
+            let angle = angle_deg(pos[5], pos[1], pos[6]);
+            assert!((angle - 109.5).abs() < 1.0);
+        }
+
+        let a = angle_deg(pos[5], pos[1], pos[6]);
+        assert!((a - 109.5).abs() < 0.5, "H-C-H: {a}");
+    }
+
+    #[test]
+    fn water_angle() {
+        let m = {
+            let o = || Atom { element: Element::O, position: [0.0; 3] };
+            let h = || Atom { element: Element::H, position: [0.0; 3] };
+            let mut m = Molecule { atoms: vec![o(), h(), h()], bonds: vec![] };
+            m.add_bond(0, 1, BondOrder::Single).unwrap();
+            m.add_bond(0, 2, BondOrder::Single).unwrap();
+            m
+        };
+        let pos: Vec<V3> = m.layout_bfs(0).into_iter().map(|p| p.unwrap()).collect();
+        let a = angle_deg(pos[1], pos[0], pos[2]);
+        assert!((a - 104.5).abs() < 0.5, "H-O-H: {a}");
+    }
+
+    #[test]
+    fn ammonia_angle() {
+        let m = {
+            let n = || Atom { element: Element::N, position: [0.0; 3] };
+            let h = || Atom { element: Element::H, position: [0.0; 3] };
+            let mut m = Molecule { atoms: vec![n(), h(), h(), h()], bonds: vec![] };
+            m.add_bond(0, 1, BondOrder::Single).unwrap();
+            m.add_bond(0, 2, BondOrder::Single).unwrap();
+            m.add_bond(0, 3, BondOrder::Single).unwrap();
+            m
+        };
+        let pos: Vec<V3> = m.layout_bfs(0).into_iter().map(|p| p.unwrap()).collect();
+        let a = angle_deg(pos[1], pos[0], pos[2]);
+        assert!((a - 107.0).abs() < 1.0, "H-N-H: {a}");
+    }
+
+    
+}
+
+pub mod library {
+    use super::*;
+    use elements_rs::Element;
+    use elements_rs::Element::*;
+    use BondOrder::{Single as Sin, Double as Dou, Triple as Tri};
+
+    fn build(elements: &[Element], bonds: &[(usize, usize, BondOrder)]) -> Molecule {
+        let atoms = elements
+            .iter()
+            .cloned()
+            .map(|element| Atom { element, position: [0.0; 3] })
+            .collect();
+        let mut m = Molecule { atoms, bonds: vec![] };
+        for &(a, b, order) in bonds {
+            m.add_bond(a, b, order).unwrap();
+        }
+        m
+    }
+    
+
+    pub fn all() -> Vec<(&'static str, Molecule)> {
+        vec![
+            ("Water", build(&[O, H, H], &[(0, 1, Sin), (0, 2, Sin)])),
+            ("Ammonia", build(&[N, H, H, H], &[(0, 1, Sin), (0, 2, Sin), (0, 3, Sin)])),
+            ("Methane", build(&[C, H, H, H, H], &[(0, 1, Sin), (0, 2, Sin), (0, 3, Sin), (0, 4, Sin)])),
+            ("Ethane", build(&[C, C, H, H, H, H, H, H], &[(0, 1, Sin), (0, 2, Sin), (0, 3, Sin), (0, 4, Sin), (1, 5, Sin), (1, 6, Sin), (1, 7, Sin)])),
+            ("Propene", build(&[C, C, C, H, H, H, H, H], &[(0, 1, Dou), (1, 2, Sin), (0, 3, Sin), (0, 4, Sin), (1, 5, Sin), (1, 6, Sin), (2, 7, Sin)])),
+            ("Carbon Dioxide", build(&[O,C,O], &[(0,1,Dou),(1,2,Dou)])),
+            ("Sulfur Hexafluoride", build(&[S,F,F,F,F,F,F], &[(0,1,Sin),(0,2,Sin),(0,3,Sin),(0,4,Sin),(0,5,Sin),(0,6,Sin)])),
+            ("Methanol", build(&[C,O,H,H,H,H], &[(0,1,Sin),(0,2,Sin),(0,3,Sin),(0,4,Sin),(1,5,Sin)])),
+            ("Formaldehyde", build(&[C,O,H,H], &[(0,1,Dou),(0,2,Sin),(0,3,Sin)])),
+            ("Formic Acid", build(&[C,O,O,H,H], &[(0,1,Dou),(0,2,Sin),(1,3,Sin),(2,4,Sin)])),
+            ("Acetic Acid", build(&[C,C,O,O,H,H,H,H], &[(0,1,Sin),(0,2,Sin),(1,3,Dou),(1,4,Sin),(0,5,Sin),(0,6,Sin),(3,7,Sin)])),
+            ("Acetylene", build(&[C,C,H,H], &[(0,1,Tri),(0,2,Sin),(1,3,Sin)])),
+            ("Ethylene", build(&[C,C,H,H,H,H], &[(0,1,Dou),(0,2,Sin),(0,3,Sin),(1,4,Sin),(1,5,Sin)])),
+
+        ]
     }
 }

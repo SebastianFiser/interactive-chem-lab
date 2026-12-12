@@ -2,19 +2,15 @@ use macroquad::prelude::*;
 use elements_rs::{Element as RsElement, Electronegativity as RsElectronegativity, AtomicNumber as RsAtomicNumber, ValenceElectrons as RsValenceElectrons, BondsNumber as RsBondsNumber};
 use crate::chemistry::molecule::Molecule;
 use crate::chemistry::bond::BondOrder;
+use super::element_style::style_of;
 
 const molecule_downscale_coeff: f32 = 0.9;
 
 pub fn draw_molecule(molecule: &Molecule) {
     for atom in &molecule.atoms {
-            let p = atom.position;
-            match atom.element {
-                RsElement::H => draw_sphere(vec3(p[0], p[1], p[2]), 0.39 * molecule_downscale_coeff, None, GRAY),
-                RsElement::O => draw_sphere(vec3(p[0], p[1], p[2]), 0.66 * molecule_downscale_coeff, None, RED),
-                RsElement::C => draw_sphere(vec3(p[0], p[1], p[2]), 0.76 * molecule_downscale_coeff, None, BLACK),
-                RsElement::N => draw_sphere(vec3(p[0], p[1], p[2]), 0.71 * molecule_downscale_coeff, None, BLUE),
-                _ => draw_sphere(vec3(p[0], p[1], p[2]), 0.5 * molecule_downscale_coeff, None, GRAY)
-            }
+        let p = atom.position;
+        let style = style_of(&atom.element.symbol());
+        draw_sphere(vec3(p[0], p[1], p[2]), style.radius, None, style.color);
     }
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u16> = Vec::new();

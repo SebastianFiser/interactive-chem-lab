@@ -1,79 +1,127 @@
 mod chemistry;
 mod rendering;
+mod ui;
+mod editor;
 use macroquad::prelude::*;
-use chemistry::atom::Atom;
-use chemistry::bond::Bond;
-use chemistry::bond::BondOrder;
+use chemistry::molecule::{library, Molecule};
 use rendering::molecule_view::draw_molecule;
-use chemistry::molecule::Molecule;
-use elements_rs::{Element as RsElement, Electronegativity as RsElectronegativity, AtomicNumber as RsAtomicNumber, ValenceElectrons as RsValenceElectrons, BondsNumber as RsBondsNumber};
-use std::str::FromStr;
+use ui::{button, pointer};
+use editor::{Editor, TOP};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab { Library, Editor, Preview }
+
+fn select(molecules: &mut [(&'static str, Molecule)], current: usize) {
+    let mol = &mut molecules[current].1;
+    mol.apply_layout(0);
+    mol.center();
+}
+
+fn draw_3d(molecule: &Molecule) {
+    let angle = get_time() as f32 * 0.5;
+    let camera = Camera3D {
+        position: vec3(5.0 * angle.cos(), 3.0, 5.0 * angle.sin()),
+        target: vec3(0.0, 0.0, 0.0),
+        up: vec3(0.0, 1.0, 0.0),
+        fovy: 45.0_f32.to_radians(),
+        projection: Projection::Perspective,
+        ..Default::default()
+    };
+    set_camera(&camera);
+    draw_grid(10, 1.0, BLACK, GRAY);
+    draw_molecule(molecule);
+}
 
 #[macroquad::main("Chemlab")]
 async fn main() {
-    
-    let mut car_dioxide = Molecule {
-        atoms: vec![
-            Atom { element: RsElement::C, position: [0.0, 0.0, 0.0] },
-            Atom { element: RsElement::O, position: [1.16, 0.0, 0.0] },
-            Atom { element: RsElement::O, position: [-1.16, 0.0, 0.0] },    
-        ],
-        bonds: vec![
-            Bond { atoms: [0, 1], bond_order: BondOrder::Double },
-            Bond { atoms: [0, 2], bond_order: BondOrder::Double }
-        ],
-    };
+    let mut molecules = library::all();
+    let mut current = 0usize;
+    select(&mut molecules, current);
+    let mut lib_validation = molecules[current].1.validate();
 
-    let validation = car_dioxide.validate();
-
-    let layout_ok = if let Some(positions) = car_dioxide.layout() {
-        for (atom, p) in car_dioxide.atoms.iter_mut().zip(positions) {
-            atom.position = p.to_array();
-        }
-        true
-    } else {
-        false
-    };
-
+    let mut editor = Editor::new();
+    let mut preview: Option<Molecule> = None;
+    let mut preview_validation = None;
+    let mut tab = Tab::Editor;
 
     loop {
-        let mut r = 5.0;
-        let mut speed = 0.5;
-        let time = get_time();
-        let angle = time as f32 * speed;
-    
-        let camera = Camera3D {
-            position: vec3(r * angle.cos(), 3.0, r * angle.sin()),
-            target: vec3(0.0, 0.0, 0.0),
-            up: vec3(0.0, 1.0, 0.0),
-            fovy: 45.0_f32.to_radians(),
-            projection: Projection::Perspective,
-            ..Default::default()
-        };
+        let p = pointer();
         clear_background(LIGHTGRAY);
 
-        set_camera(&camera);
-        let time = get_time();
-        
-        draw_grid(10, 1.0, BLACK, GRAY);
-        draw_molecule(&car_dioxide);
-    
+        // 1) 3D obsah (musí být před set_default_camera)
+        match tab {
+            Tab::Library => draw_3d(&molecules[current].1),
+            Tab::Preview => {
+                if let Some(m) = &preview {
+                    draw_3d(m);
+                }
+            }
+            Tab::Editor => {}
+        }
         set_default_camera();
 
-        draw_text(&format!("{} FPS", get_fps()), 10.0, 120.0, 24.0, DARKGRAY);
-        match &validation {
-            Ok(_) => {
-                draw_text("Molecule is valid", 10.0, 20.0, 20.0, GREEN);
-            },
-            Err(errors) => {
-                draw_text("Molecule is invalid:", 10.0, 20.0, 20.0, RED);
-                for (i, error) in errors.iter().enumerate() {
-                    draw_text(error, 10.0, 40.0 + i as f32 * 20.0, 20.0, RED);
+        // 2) UI podle záložky
+        let (w, h) = (screen_width(), screen_height());
+        match tab {
+            Tab::Library => {
+                let mut changed = false;
+                if button(Rect::new(0.0, h - 76.0, w / 2.0, 76.0), "<", false, &p) {
+                    current = (current + molecules.len() - 1) % molecules.len();
+                    changed = true;
+                }
+                if button(Rect::new(w / 2.0, h - 76.0, w / 2.0, 76.0), ">", false, &p) {
+                    current = (current + 1) % molecules.len();
+                    changed = true;
+                }
+                if changed {
+                    select(&mut molecules, current);
+                    lib_validation = molecules[current].1.validate();
+                }
+                draw_text(molecules[current].0, 10.0, TOP + 70.0, 32.0, BLACK);
+            }
+            Tab::Editor => editor.frame(),
+            Tab::Preview => {
+                if preview.is_none() {
+                    draw_text("Editor is empty", 10.0, TOP + 70.0, 28.0, DARKGRAY);
                 }
             }
         }
-        if !layout_ok {
-            draw_text("Molecule layout failed", 10.0, 60.0, 20.0, RED);
+
+        // 3) validace pro 3D záložky
+        let shown = match tab {
+            Tab::Library => Some(&lib_validation),
+            Tab::Preview => preview_validation.as_ref(),
+            Tab::Editor => None,
+        };
+        if let Some(v) = shown {
+            match v {
+                Ok(_) => {
+                    draw_text("Molecule is valid", 10.0, TOP + 30.0, 20.0, GREEN);
+                }
+                Err(errors) => {
+                    draw_text("Molecule is invalid:", 10.0, TOP + 30.0, 20.0, RED);
+                    for (i, error) in errors.iter().enumerate() {
+                        draw_text(error, 10.0, TOP + 50.0 + i as f32 * 20.0, 20.0, RED);
+                    }
+                }
+            }
+        }
+
+        // 4) záložky nahoře (až nakonec, ať jsou nad vším)
+        let tw = w / 3.0;
+        let tabs = [(Tab::Library, "Library"), (Tab::Editor, "Editor"), (Tab::Preview, "3D preview")];
+        for (k, (t, label)) in tabs.iter().enumerate() {
+            if button(Rect::new(k as f32 * tw, 0.0, tw, TOP), label, tab == *t, &p) && tab != *t {
+                tab = *t;
+                if tab == Tab::Preview {
+                    preview = editor.to_molecule().map(|(mut m, root)| {
+                        m.apply_layout(root);
+                        m.center();
+                        m
+                    });
+                    preview_validation = preview.as_ref().map(|m| m.validate());
+                }
+            }
         }
 
         next_frame().await
