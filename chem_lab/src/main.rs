@@ -17,10 +17,10 @@ fn select(molecules: &mut [(&'static str, Molecule)], current: usize) {
     mol.center();
 }
 
-fn draw_3d(molecule: &Molecule) {
+fn draw_3d(molecule: &Molecule, r: f32) {
     let angle = get_time() as f32 * 0.5;
     let camera = Camera3D {
-        position: vec3(5.0 * angle.cos(), 3.0, 5.0 * angle.sin()),
+        position: vec3(r * angle.cos(),r * 0.6,r * angle.sin()),
         target: vec3(0.0, 0.0, 0.0),
         up: vec3(0.0, 1.0, 0.0),
         fovy: 45.0_f32.to_radians(),
@@ -30,6 +30,12 @@ fn draw_3d(molecule: &Molecule) {
     set_camera(&camera);
     draw_grid(10, 1.0, BLACK, GRAY);
     draw_molecule(molecule);
+}
+
+fn extent(m: &Molecule) -> f32 {
+    m.atoms.iter()
+        .map(|a| (a.position[0].powi(2) + a.position[1].powi(2) + a.position[2].powi(2)).sqrt())
+        .fold(0.0, f32::max)
 }
 
 #[macroquad::main("Chemlab")]
@@ -43,24 +49,27 @@ async fn main() {
     let mut preview: Option<Molecule> = None;
     let mut preview_validation = None;
     let mut tab = Tab::Editor;
-
+    let mut cam_r = 6.0_f32;
     loop {
         let p = pointer();
         clear_background(LIGHTGRAY);
 
-        // 1) 3D obsah (musí být před set_default_camera)
+        let (_, wheel) = mouse_wheel();
+        if wheel != 0.0 && tab != Tab::Editor {
+            cam_r = (cam_r * if wheel > 0.0 { 0.9 } else { 1.1 }).clamp(2.0, 60.0);
+        }
+
         match tab {
-            Tab::Library => draw_3d(&molecules[current].1),
+            Tab::Library => draw_3d(&molecules[current].1, cam_r),
             Tab::Preview => {
                 if let Some(m) = &preview {
-                    draw_3d(m);
+                    draw_3d(m, cam_r);
                 }
             }
             Tab::Editor => {}
         }
         set_default_camera();
 
-        // 2) UI podle záložky
         let (w, h) = (screen_width(), screen_height());
         match tab {
             Tab::Library => {
@@ -86,8 +95,6 @@ async fn main() {
                 }
             }
         }
-
-        // 3) validace pro 3D záložky
         let shown = match tab {
             Tab::Library => Some(&lib_validation),
             Tab::Preview => preview_validation.as_ref(),
@@ -107,16 +114,14 @@ async fn main() {
             }
         }
 
-        // 4) záložky nahoře (až nakonec, ať jsou nad vším)
         let tw = w / 3.0;
         let tabs = [(Tab::Library, "Library"), (Tab::Editor, "Editor"), (Tab::Preview, "3D preview")];
         for (k, (t, label)) in tabs.iter().enumerate() {
             if button(Rect::new(k as f32 * tw, 0.0, tw, TOP), label, tab == *t, &p) && tab != *t {
                 tab = *t;
                 if tab == Tab::Preview {
-                    preview = editor.to_molecule().map(|(mut m, root)| {
-                        m.apply_layout(root);
-                        m.center();
+                    preview = editor.to_molecule().map(|(mut m, _root)| {
+                        m.apply_layout_auto();
                         m
                     });
                     preview_validation = preview.as_ref().map(|m| m.validate());

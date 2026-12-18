@@ -3,26 +3,29 @@ use elements_rs::Element as RsElement;
 use crate::chemistry::atom::Atom;
 use crate::chemistry::bond::{Bond, BondOrder};
 use crate::chemistry::molecule::Molecule;
-use crate::rendering::element_style::style_of;
+use std::str::FromStr;
+use crate::rendering::element_style::{style_of, ROWS};
 use crate::ui::{button, pointer, Pointer};
 
 const ATOM_R: f32 = 26.0;
 pub const TOP: f32 = 56.0;    // výška lišty se záložkami
 const BOTTOM: f32 = 76.0;     // výška palety nástrojů
+const CELL_H: f32 = 44.0;     // výška buňky v tabulce prvků
 
-fn element_for(i: usize) -> RsElement {
-    match i {
-        0 => RsElement::C,
-        1 => RsElement::H,
-        2 => RsElement::O,
-        _ => RsElement::N,
-    }
+fn default_valence(sym: &str) -> Option<u8> {
+    Some(match sym {
+        "H" | "F" | "Cl" | "Br" | "I" => 1,
+        "O" | "S" | "Se" => 2,
+        "B" | "N" | "P" | "As" => 3,
+        "C" | "Si" | "Ge" => 4,
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
     Move,
-    Add(usize), // index do element_for
+    Add(&'static str),
     Bond,
     Erase,
 }
@@ -44,43 +47,128 @@ pub struct Editor {
     tool: Tool,
     dragging: Option<usize>,
     bond_start: Option<usize>,
+    drag_sym: Option<&'static str>,
+    table_open: bool,
+    zoom: f32,
+    offset: Vec2,
+    pan_last: Option<Vec2>,
+    auto_h: bool,
 }
 
 impl Editor {
     pub fn new() -> Self {
-        Self { atoms: vec![], bonds: vec![], tool: Tool::Add(0), dragging: None, bond_start: None }
+        Self {
+            atoms: vec![],
+            bonds: vec![],
+            tool: Tool::Add("C"),
+            dragging: None,
+            bond_start: None,
+            drag_sym: None,
+            table_open: false,
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            pan_last: None,
+            auto_h: true,
+        }
+    }
+
+    fn to_screen(&self, w: Vec2) -> Vec2 { w * self.zoom + self.offset }
+    fn to_world(&self, s: Vec2) -> Vec2 { ( s - self.offset ) / self.zoom }
+
+    fn fit(&mut self) {
+        if self.atoms.is_empty() {
+            self.zoom = 1.0;
+            self.offset = Vec2::ZERO;
+            return;
+        }
+        let (mut lo, mut hi) = (self.atoms[0].pos, self.atoms[0].pos);
+        for a in &self.atoms {
+            lo = lo.min(a.pos);
+            hi = hi.max(a.pos);
+        }
+        let size = (hi - lo) + Vec2::splat(4.0 * ATOM_R);
+        let area = vec2(screen_width(), screen_height()- TOP - BOTTOM);
+        self.zoom = (area.x / size.x).min(area.y / size.y).clamp(0.15, 2.0);
+        let center = (lo + hi) / 2.0;
+        self.offset = vec2(screen_width() / 2.0, TOP + area.y / 2.0) - center * self.zoom;
     }
 
     /// Zpracuje vstup a nakreslí editor. Volej každý snímek na záložce Editor.
     pub fn frame(&mut self) {
         let p = pointer();
-        let in_canvas = p.pos.y > TOP && p.pos.y < screen_height() - BOTTOM;
+        let panel = self.table_rect();
+        let in_canvas = p.pos.y > TOP
+            && p.pos.y < screen_height() - BOTTOM
+            && !(self.table_open && panel.contains(p.pos));
+
+        let (_, wheel) = mouse_wheel();
+        if wheel != 0.0 && in_canvas {
+            let before = self.to_world(p.pos);
+            self.zoom = (self.zoom * if wheel > 0.0 { 1.1 } else { 1.0/1.1}).clamp(0.15, 4.0);
+            self.offset = p.pos - before * self.zoom;
+        }
+        if is_mouse_button_pressed(MouseButton::Right) && in_canvas {
+            self.pan_last = Some(p.pos);
+        }
+        if is_mouse_button_down(MouseButton::Right) {
+            if let Some(last) = self.pan_last {
+                self.offset += p.pos - last;
+                self.pan_last = Some(p.pos);
+            }
+        } else {
+            self.pan_last = None;
+        }
+
+        if is_key_pressed(KeyCode::F) {
+            self.fit();
+        }
 
         if p.pressed && in_canvas {
-            self.on_press(p.pos);
+            self.on_press(self.to_world(p.pos));
         }
+
         if !p.down {
             self.dragging = None;
         }
         if let Some(i) = self.dragging {
-            self.atoms[i].pos = p.pos;
+            self.atoms[i].pos = self.to_world(p.pos);
         }
 
         self.draw_graph();
+        self.table(&p);
+
+        if let Some(sym) = self.drag_sym {
+            let c = style_of(sym).color;
+            draw_circle(p.pos.x, p.pos.y, ATOM_R, Color::new(c.r, c.g, c.b, 0.5));
+            if p.released {
+                if in_canvas {
+                    self.add_atom(sym, self.to_world(p.pos));
+                }
+                self.drag_sym = None;
+            }
+        }
+
         self.palette(&p);
+
     }
 
     fn atom_at(&self, pos: Vec2) -> Option<usize> {
         self.atoms.iter().rposition(|a| a.pos.distance(pos) < ATOM_R)
     }
 
+    fn add_atom(&mut self, sym: &str, pos: Vec2) {
+        if let Ok(element) = RsElement::from_str(sym) {
+            self.atoms.push(DraftAtom { element, pos });
+        }
+    }
+
     fn on_press(&mut self, pos: Vec2) {
         let hit = self.atom_at(pos);
         match self.tool {
             Tool::Move => self.dragging = hit,
-            Tool::Add(i) => {
+            Tool::Add(sym) => {
                 if hit.is_none() {
-                    self.atoms.push(DraftAtom { element: element_for(i), pos });
+                    self.add_atom(sym, pos);
                 }
             }
             Tool::Bond => {
@@ -135,8 +223,10 @@ impl Editor {
     }
 
     fn draw_graph(&self) {
+        let z = self.zoom;
         for b in &self.bonds {
-            let (pa, pb) = (self.atoms[b.a].pos, self.atoms[b.b].pos);
+            let pa = self.to_screen(self.atoms[b.a].pos);
+            let pb = self.to_screen(self.atoms[b.b].pos);
             let d = (pb - pa).normalize_or_zero();
             let perp = vec2(-d.y, d.x);
             let offsets: &[f32] = match b.order {
@@ -145,70 +235,161 @@ impl Editor {
                 BondOrder::Triple => &[-8.0, 0.0, 8.0],
             };
             for o in offsets {
-                let s = perp * *o;
-                draw_line(pa.x + s.x, pa.y + s.y, pb.x + s.x, pb.y + s.y, 3.0, BLACK);
+                let s = perp * *o * z;
+                draw_line(pa.x + s.x, pa.y + s.y, pb.x + s.x, pb.y + s.y, (3.0 * z).max(1.0), BLACK);
             }
         }
         for (i, a) in self.atoms.iter().enumerate() {
+            let c = self.to_screen(a.pos);
             let sym = a.element.symbol();
-            let style = style_of(&sym);
-            draw_circle(a.pos.x, a.pos.y, ATOM_R, style.color);
+            let style = style_of(sym);
+            draw_circle(c.x, c.y, ATOM_R * z, style.color);
             if self.bond_start == Some(i) {
-                draw_circle_lines(a.pos.x, a.pos.y, ATOM_R + 4.0, 3.0, BLUE);
+                draw_circle_lines(c.x, c.y, (ATOM_R + 4.0) * z, 3.0, BLUE);
             }
-            draw_text(&sym, a.pos.x - 7.0, a.pos.y + 8.0, 28.0, BLACK);
+            draw_text(&sym, c.x - 7.0 * z, c.y + 8.0 * z, (28.0 * z).max(12.0), BLACK);
+            if self.auto_h {
+                let h = self.implicit_h(i);
+                if h > 0 {
+                    let label = if h == 1 { "H".to_string() } else { format!("H{}", h) };
+                    draw_text(&label, c.x - 8.0 * z, c.y + (ATOM_R + 16.0) * z, (20.0 * z).max(10.0), DARKGRAY);
+                }
+            }
+        }
+    }
+
+    fn table_rect(&self) -> Rect {
+        let h = ROWS.len() as f32 * CELL_H;
+        Rect::new(0.0, screen_height() - BOTTOM - h, screen_width(), h)
+    }
+
+    fn table(&mut self, p: &Pointer) {
+        if !self.table_open {
+            return;
+        }
+        let r = self.table_rect();
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::from_rgba(235, 235, 235, 255));
+        let cw = r.w / 18.0;
+        for (row, line) in ROWS.iter().enumerate() {
+            for (col, &sym) in line.iter().enumerate() {
+                if sym.is_empty() {
+                    continue;
+                }
+                let cell = Rect::new(
+                    r.x + col as f32 * cw,
+                    r.y + row as f32 * CELL_H,
+                    cw,
+                    CELL_H,
+                );
+                let style = style_of(sym);
+                draw_rectangle(cell.x + 1.0, cell.y + 1.0, cell.w - 2.0, cell.h - 2.0, style.color);
+                draw_text(sym, cell.x + 6.0, cell.y + CELL_H / 2.0 + 8.0, 24.0, BLACK);
+                if p.pressed && cell.contains(p.pos) {
+                    self.tool = Tool::Add(sym);
+                    self.drag_sym = Some(sym);
+                    self.bond_start = None;
+                }
+            }
         }
     }
 
     fn palette(&mut self, p: &Pointer) {
-        let w = screen_width() / 8.0;
+        let w = screen_width() / 9.0;
         let y = screen_height() - BOTTOM;
-        let tools: [(&str, Tool); 7] = [
+        let cell = |k: usize| Rect::new(k as f32 * w, y, w, BOTTOM);
+
+        let quick: [(&str, Tool); 4] = [
             ("Move", Tool::Move),
-            ("C", Tool::Add(0)),
-            ("H", Tool::Add(1)),
-            ("O", Tool::Add(2)),
-            ("N", Tool::Add(3)),
-            ("Bond", Tool::Bond),
-            ("Delete", Tool::Erase),
+            ("C", Tool::Add("C")),
+            ("O", Tool::Add("O")),
+            ("H", Tool::Add("H")),
         ];
-        for (k, (label, t)) in tools.iter().enumerate() {
-            if button(Rect::new(k as f32 * w, y, w, BOTTOM), label, self.tool == *t, p) {
+        for (k, (label, t)) in quick.iter().enumerate() {
+            if button(cell(k), label, self.tool == *t, p) {
                 self.tool = *t;
                 self.bond_start = None;
             }
         }
-        if button(Rect::new(7.0 * w, y, w, BOTTOM), "Nový", false, p) {
+
+        // slot 4: tabulka prvků (ukazuje vybraný prvek, pokud není C/O/H)
+        let other = match self.tool {
+            Tool::Add(s) if !["C", "O", "H"].contains(&s) => Some(s),
+            _ => None,
+        };
+        if button(cell(4), other.unwrap_or("Elements"), other.is_some() || self.table_open, p) {
+            self.table_open = !self.table_open;
+        }
+
+        if button(cell(5), "Bond", self.tool == Tool::Bond, p) {
+            self.tool = Tool::Bond;
+            self.bond_start = None;
+        }
+        if button(cell(6), "Erase", self.tool == Tool::Erase, p) {
+            self.tool = Tool::Erase;
+            self.bond_start = None;
+        }
+        if button(cell(7), "Clear", false, p) {
             self.atoms.clear();
             self.bonds.clear();
             self.bond_start = None;
             self.dragging = None;
         }
+        if button(cell(8), "Auto H", self.auto_h, p) {
+            self.auto_h = !self.auto_h;
+        }
     }
 
     /// Nakreslený graf -> Molecule + index kořene pro BFS.
     pub fn to_molecule(&self) -> Option<(Molecule, usize)> {
-        if self.atoms.is_empty() {
+        if  self.atoms.is_empty() {
             return None;
         }
-        let atoms: Vec<Atom> = self
+        let mut atoms: Vec<Atom> = self
             .atoms
             .iter()
             .map(|a| Atom { element: a.element.clone(), position: [0.0; 3] })
             .collect();
-        let bonds: Vec<Bond> = self
+        let mut bonds: Vec<Bond> = self
             .bonds
             .iter()
-            .map(|b| Bond { atoms: [b.a, b.b], bond_order: b.order })
+            .map(|b| Bond { atoms: [b.a, b.b], bond_order: b.order})
             .collect();
 
-        let mut degree = vec![0usize; self.atoms.len()];
-        for b in &self.bonds {
-            degree[b.a] += 1;
-            degree[b.b] += 1;
+        if self.auto_h {
+            for i in 0..self.atoms.len() {
+                for _ in 0..self.implicit_h(i) {
+                    let h = atoms.len();
+                    atoms.push(Atom { element: RsElement::H, position: [0.0; 3] });
+                    bonds.push(Bond { atoms: [i, h], bond_order: BondOrder::Single });
+                }
+            }
+        }
+        let mut degree = vec![0usize; atoms.len()];
+        for b in &bonds {
+            degree[b.atoms[0]] += 1;
+            degree[b.atoms[1]] += 1;
         }
         let root = (0..degree.len()).max_by_key(|&i| degree[i]).unwrap();
 
-        Some((Molecule { atoms, bonds }, root))
+        Some((Molecule { atoms, bonds }, root)) 
+    }
+
+    fn implicit_h(&self, i: usize) -> u8 {
+        let sym = self.atoms[i].element.symbol();
+        if sym == "H" {
+            return 0;
+        }
+        let Some(valence) = default_valence(&sym) else { return 0; };
+        let used: u8 = self
+            .bonds
+            .iter()
+            .filter(|b| b.a == i || b.b == i)
+            .map(|b| match b.order {
+                BondOrder::Single => 1,
+                BondOrder::Double => 2,
+                BondOrder::Triple => 3
+            })
+            .sum();
+        valence.saturating_sub(used)
     }
 }

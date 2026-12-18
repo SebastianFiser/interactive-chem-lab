@@ -4,7 +4,8 @@ use macroquad::prelude::*;
 pub struct Pointer {
     pub pos: Vec2,
     pub pressed: bool,
-    pub down: bool
+    pub down: bool,
+    pub released: bool,
 }
 
 pub fn pointer() -> Pointer {
@@ -13,6 +14,7 @@ pub fn pointer() -> Pointer {
             pos: t.position,
             pressed: t.phase == TouchPhase::Started,
             down: t.phase == TouchPhase::Started || t.phase == TouchPhase::Moved,
+            released: t.phase == TouchPhase::Ended,
         };
     }
     let (x, y) = mouse_position();
@@ -20,6 +22,7 @@ pub fn pointer() -> Pointer {
         pos: vec2(x, y),
         pressed: is_mouse_button_pressed(MouseButton::Left),
         down: is_mouse_button_down(MouseButton::Left),
+        released: is_mouse_button_released(MouseButton::Left),
     }
 }
 

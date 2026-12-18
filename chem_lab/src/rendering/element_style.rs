@@ -5,6 +5,18 @@ pub struct ElementStyle {
     pub radius: f32,
 }
 
+const E: &str = "";
+
+pub const ROWS: [[&str; 18]; 7] = [
+    ["H", E, E, E, E, E, E, E, E, E, E, E, E, E, E, E, E, "He"],
+    ["Li", "Be", E, E, E, E, E, E, E, E, E, E, "B", "C", "N", "O", "F", "Ne"],
+    ["Na", "Mg", E, E, E, E, E, E, E, E, E, E,"Al", "Si", "P", "S", "Cl", "Ar"],
+    ["K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr"],
+    ["Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe"],
+    ["Cs", "Ba", E, "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn"],
+    ["Fr", "Ra", E, "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Hn", "Fl", "Mc", "Lv", "Ts", "Og"]
+];
+
 const DISPLAY_SCALE: f32 = 0.25;
 
 

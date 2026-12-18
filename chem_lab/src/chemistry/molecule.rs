@@ -215,6 +215,60 @@ impl Molecule {
                 atom.position = p;
             }
         }
+        self.relax(300);
+    }
+
+    pub fn apply_layout_auto(&mut self) {
+        let n = self.atoms.len();
+        let mut comp = vec![usize::MAX; n];
+        let mut comps: Vec<Vec<usize>> = Vec::new();
+
+        for start in 0..n {
+            if comp[start] != usize::MAX {
+                continue;
+            }
+            let id = comps.len();
+            let mut members = vec![start];
+            comp[start] = id;
+            let mut k = 0;
+            while k < members.len() {
+                for nb in self.neighbors_of(members[k]) {
+                    if comp[nb] == usize::MAX {
+                        comp[nb] = id;
+                        members.push(nb);
+                    }
+                }
+                k += 1;
+            }
+            comps.push(members);
+        }
+        let mut cursor = 0.0f32;
+        for members in &comps {
+            let root = *members
+                .iter()
+                .max_by_key(|&&i| self.neighbors_of(i).len())
+                .unwrap();
+            let positions = self.layout_bfs(root);
+        
+            let pts: Vec<V3> = members.iter().filter_map(|&i| positions[i]).collect();
+            let mut c = [0.0f32; 3];
+            for p in &pts {
+                c = add(c, *p);
+            }
+            let c = scale(c, 1.0/pts.len().max(1) as f32);
+            let radius = pts.iter().map(|p| length(sub(*p, c))).fold(0.0, f32::max);
+
+            let shift = [cursor + radius, 0.0, 0.0];
+            for &i in members {
+                if let Some(p) = positions[i] {
+                    self.atoms[i].position = add(sub(p, c), shift);
+                }
+            }
+            cursor += 2.0 * radius + 3.0;
+        }
+
+        self.relax(300);
+        self.center();
     }
 
     pub fn center(&mut self) {
@@ -227,6 +281,87 @@ impl Molecule {
             for i in 0..3 { a.position[i] -= c[i]; }
         }
     }
+
+    pub fn relax(&mut self, iterations: usize) {
+        let n = self.atoms.len();
+        let mut pos: Vec<V3> = self.atoms.iter().map(|a| a.position).collect();
+
+        for (i, p)in pos.iter_mut().enumerate() {
+            for k in 0..3 {
+                p[k] += 0.02 * (((i * 31 + k * 17) % 8) as f32 - 3.0);
+            }
+        }
+
+        let radius = |i: usize| covalent_radius(self.atoms[i].element.symbol()).unwrap_or(0.7);
+        let mut constrains: Vec<(usize, usize, f32)> = Vec::new();
+        let mut skip_pair = vec![vec![false; n]; n];
+
+        for b in &self.bonds {
+            let [i, j] = b.atoms;
+            constrains.push((i, j, radius(i) + radius(j)));
+            skip_pair[i][j] = true;
+            skip_pair[j][i] = true;
+        }
+
+        for c in 0..n {
+            let nb = self.neighbors_of(c);
+            let domains = electron_domains(
+                nb.len(),
+                self.atoms[c].element.valence_electrons(),
+                self.bond_order_sum_of(c),
+            );
+            let Some(deg) = ideal_angle_deg(nb.len(), domains) else { continue };
+            let cos = deg.to_radians().cos();
+            let rc = radius(c);
+            for x in 0..nb.len() {
+                for y in (x + 1)..nb.len() {
+                    let (i, j) = (nb[x], nb[y]);
+                    if skip_pair[i][j] {
+                        continue;
+                    }
+                    let (a, b) = (rc + radius(i), rc + radius(j));
+                    constrains.push((i, j, (a * a + b * b -2.0 * a * b * cos).sqrt()));
+                    skip_pair[i][j] = true;
+                    skip_pair[j][i] = true;
+                }
+            }
+        }
+
+        const MIN_DEST: f32 = 1.8;
+        for _ in 0..iterations {
+            for &(i, j, d0) in &constrains {
+                let delta = sub(pos[j], pos[i]);
+                let d = length(delta);
+                if d < 1e-6 {
+                    continue;
+                }
+                let corr = scale(delta, 0.5 * (d - d0) / d);
+                pos[i] = add(pos[i], corr);
+                pos[j] = sub(pos[j], corr);
+            }
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    if skip_pair[i][j] {
+                        continue;
+                    }
+                    let delta = sub(pos[j], pos[i]);
+                    let d = length(delta);
+                    if d < MIN_DEST && d > 1e-6 {
+                        let corr = scale(delta, 0.5 * (d - MIN_DEST) / d);
+                        pos[i] = add(pos[i], corr);
+                        pos[j] = sub(pos[j], corr);
+                    }
+                }
+            }
+        }
+
+        for (a, p) in self.atoms.iter_mut().zip(pos) {
+            a.position = p;
+        }
+    }
+
+
+
     
 }
 
@@ -255,6 +390,17 @@ fn squeeze_lone_pairs(dirs: &mut [V3], bonded: usize, domains: usize) {
         let along = dot(*d, axis);
         let perp = normalize(sub(*d, scale(axis, along)));
         *d = add(scale(axis, phi.cos()), scale(perp, phi.sin()));
+    }
+}
+
+fn ideal_angle_deg(neighbors: usize, domains: usize) -> Option<f32> {
+    match (domains, neighbors) {
+        (2, _) => Some(180.0),
+        (3, _) => Some(120.0),
+        (4, 2) => Some(104.5),
+        (4, 3) => Some(107.0),
+        (4, _) => Some(109.5),
+        _ => None,
     }
 }
 
