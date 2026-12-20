@@ -9,6 +9,14 @@ pub struct Pointer {
 }
 
 pub fn pointer() -> Pointer {
+    if let Some(h) =  crate::hand::sample() {
+        return Pointer {
+            pos: h.pos,
+            pressed: h.pressed,
+            down: h.down,
+            released: h.released,
+        };
+    }
     if let Some(t) = touches().first() {
         return Pointer {
             pos: t.position,

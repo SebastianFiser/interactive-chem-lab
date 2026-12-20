@@ -2,6 +2,7 @@ mod chemistry;
 mod rendering;
 mod ui;
 mod editor;
+mod hand;
 use macroquad::prelude::*;
 use chemistry::molecule::{library, Molecule};
 use rendering::molecule_view::draw_molecule;
@@ -17,19 +18,67 @@ fn select(molecules: &mut [(&'static str, Molecule)], current: usize) {
     mol.center();
 }
 
-fn draw_3d(molecule: &Molecule, r: f32) {
-    let angle = get_time() as f32 * 0.5;
-    let camera = Camera3D {
-        position: vec3(r * angle.cos(),r * 0.6,r * angle.sin()),
-        target: vec3(0.0, 0.0, 0.0),
-        up: vec3(0.0, 1.0, 0.0),
-        fovy: 45.0_f32.to_radians(),
-        projection: Projection::Perspective,
-        ..Default::default()
-    };
-    set_camera(&camera);
+struct Orbit {
+    yaw: f32,
+    pitch: f32,
+    r: f32,
+    last: Option<Vec2>,
+    auto: bool,
+}
+
+fn draw_3d(molecule: &Molecule, camera: &Camera3D) {
+    set_camera(camera);
     draw_grid(10, 1.0, BLACK, GRAY);
     draw_molecule(molecule);
+}
+
+impl Orbit {
+    fn new() -> Self {
+        Self { yaw: 0.8, pitch: 0.4, r: 6.0, last: None, auto: true }
+    }
+
+    fn update(&mut self, p: &ui::Pointer, area: Rect) {
+        if p.pressed && area.contains(p.pos) {
+            self.last = Some(p.pos);
+        }
+        if p.down {
+            if let Some(last) = self.last {
+                let d = p.pos - last;
+                self.yaw += d.x * 0.01;
+                self.pitch = (self.pitch + d.y * 0.01).clamp(-1.5, 1.5);
+                self.last = Some(p.pos);
+            }
+        } else {
+            self.last = None;
+        }
+
+        let (_, wheel) = mouse_wheel();
+        if wheel != 0.0 {
+            self.r = (self.r * if wheel > 0.0 { 0.9 } else { 1.1 }).clamp(2.0, 60.0);
+        }
+
+        if is_key_pressed(KeyCode::R) {
+            self.auto = !self.auto;
+        }
+        if self.auto && self.last.is_none() {
+            self.yaw += get_frame_time() * 0.3;
+        }
+    }
+
+    fn camera(&self) -> Camera3D {
+        Camera3D {
+            position: vec3(
+                self.r * self.pitch.cos() * self.yaw.cos(),
+                self.r * self.pitch.sin(),
+                self.r * self.pitch.cos() * self.yaw.sin(),
+            ),
+            target: Vec3::ZERO,
+            up: Vec3::Y,
+            fovy: 45.0_f32.to_radians(),
+            projection: Projection::Perspective,
+            ..Default::default()
+        }
+    }
 }
 
 fn extent(m: &Molecule) -> f32 {
@@ -49,21 +98,23 @@ async fn main() {
     let mut preview: Option<Molecule> = None;
     let mut preview_validation = None;
     let mut tab = Tab::Editor;
-    let mut cam_r = 6.0_f32;
+    let mut orbit = Orbit::new();
+    hand::init();
     loop {
+        hand::update();
         let p = pointer();
         clear_background(LIGHTGRAY);
 
-        let (_, wheel) = mouse_wheel();
-        if wheel != 0.0 && tab != Tab::Editor {
-            cam_r = (cam_r * if wheel > 0.0 { 0.9 } else { 1.1 }).clamp(2.0, 60.0);
+        if tab != Tab::Editor {
+            let area = Rect::new(0.0, TOP, screen_width(), screen_height() - TOP - 76.0);
+            orbit.update(&p, area);
         }
 
         match tab {
-            Tab::Library => draw_3d(&molecules[current].1, cam_r),
+            Tab::Library => draw_3d(&molecules[current].1, &orbit.camera()),
             Tab::Preview => {
                 if let Some(m) = &preview {
-                    draw_3d(m, cam_r);
+                    draw_3d(m, &orbit.camera());
                 }
             }
             Tab::Editor => {}
@@ -128,7 +179,7 @@ async fn main() {
                 }
             }
         }
-
+        hand::draw_cursor();
         next_frame().await
     }
 }
