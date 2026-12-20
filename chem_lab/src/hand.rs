@@ -1,6 +1,7 @@
 use macroquad::prelude::*;
 use std::cell::RefCell;
 use std::net::UdpSocket;
+use std::process::{Child, Command, Stdio};
 
 #[derive(Clone, Copy)]
 pub struct HandSample {
@@ -19,7 +20,8 @@ struct State {
     pos: Vec2,
     pinch: bool,
     prev_down: bool,
-    sample: Option<HandSample>
+    sample: Option<HandSample>,
+    child: Option<Child>,
 }
 
 thread_local! {
@@ -43,15 +45,57 @@ pub fn init() {
             pos: Vec2::ZERO,
             pinch: false,
             prev_down: false,
-            sample: None
+            sample: None,
+            child: spawn_tracker()
         });
     });
 }
+
+fn spawn_tracker() -> Option<Child> {
+    if std::env::var_os("CHEM_NO_TRACKER").is_some() {
+        return None;
+    }
+    let dir = std::path::Path::new("hand");
+    let script = dir.join("tracker.py");
+    if !script.exists() {
+        return None;
+    }
+    let venv_python = if cfg!(windows) {
+        dir.join(".venv/Scripts/python.exe")
+    } else {
+        dir.join(".venv/bin/python")
+    };
+    let python = if venv_python.exists() {
+        venv_python
+    } else {
+        std::path::PathBuf::from("python3")
+    };
+    match Command::new(python)
+        .arg(&script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => Some(child),
+        Err(e) => {
+            eprintln!("hand: failed to spawn tracker.py: {}", e);
+            None
+        }
+    }
+}
+
 
 pub fn update() {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(st) = guard.as_mut() else { return; };
+        if let Some(child) = st.child.as_mut() {
+            if let Ok(Some(status)) = child.try_wait() {
+                eprintln!("hand: tracker.py exited with status {}", status);
+                st.child = None;
+            }
+        }
 
         if is_key_pressed(KeyCode::H) {
             st.enabled = !st.enabled;
