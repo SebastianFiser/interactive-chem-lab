@@ -1,5 +1,5 @@
 use macroquad::prelude::*;
-use elements_rs::Element as RsElement;
+use elements_rs::{ AtomicNumber, BondsNumber, Electronegativity, Element as RsElement, ValenceElectrons};
 use crate::chemistry::atom::Atom;
 use crate::chemistry::bond::{Bond, BondOrder};
 use crate::chemistry::molecule::Molecule;
@@ -8,9 +8,9 @@ use crate::rendering::element_style::{style_of, ROWS};
 use crate::ui::{button, pointer, Pointer};
 
 const ATOM_R: f32 = 26.0;
-pub const TOP: f32 = 56.0;    // výška lišty se záložkami
-const BOTTOM: f32 = 76.0;     // výška palety nástrojů
-const CELL_H: f32 = 44.0;     // výška buňky v tabulce prvků
+pub const TOP: f32 = 56.0;  
+const BOTTOM: f32 = 76.0;
+const CELL_H: f32 = 44.0;     
 
 fn default_valence(sym: &str) -> Option<u8> {
     Some(match sym {
@@ -53,6 +53,8 @@ pub struct Editor {
     offset: Vec2,
     pan_last: Option<Vec2>,
     auto_h: bool,
+    selected: Option<usize>,
+    hover: Option<usize>,
 }
 
 impl Editor {
@@ -69,6 +71,8 @@ impl Editor {
             offset: Vec2::ZERO,
             pan_last: None,
             auto_h: true,
+            selected: None,
+            hover: None,
         }
     }
 
@@ -134,7 +138,18 @@ impl Editor {
             self.atoms[i].pos = self.to_world(p.pos);
         }
 
+        self.hover = if in_canvas && self.dragging.is_none() && !p.down {
+            self.atom_at(self.to_world(p.pos))
+        } else {
+            None
+        };
+
         self.draw_graph();
+
+        let pinned = if self.tool == Tool::Move { self.selected } else { None };
+        if let Some(i) = self.dragging.or(self.hover).or(pinned) {
+            self.draw_card(i);
+        }
         self.table(&p);
 
         if let Some(sym) = self.drag_sym {
@@ -165,7 +180,10 @@ impl Editor {
     fn on_press(&mut self, pos: Vec2) {
         let hit = self.atom_at(pos);
         match self.tool {
-            Tool::Move => self.dragging = hit,
+            Tool::Move => {
+                self.dragging = hit;
+                self.selected = hit;
+            },
             Tool::Add(sym) => {
                 if hit.is_none() {
                     self.add_atom(sym, pos);
@@ -220,6 +238,8 @@ impl Editor {
         }
         self.bond_start = None;
         self.dragging = None;
+        self.selected = None;
+        self.hover = None;
     }
 
     fn draw_graph(&self) {
@@ -246,6 +266,9 @@ impl Editor {
             draw_circle(c.x, c.y, ATOM_R * z, style.color);
             if self.bond_start == Some(i) {
                 draw_circle_lines(c.x, c.y, (ATOM_R + 4.0) * z, 3.0, BLUE);
+            }
+            if self.selected == Some(i) {
+                draw_circle_lines(c.x, c.y, (ATOM_R + 4.0) * z, 3.0, ORANGE);
             }
             draw_text(&sym, c.x - 7.0 * z, c.y + 8.0 * z, (28.0 * z).max(12.0), BLACK);
             if self.auto_h {
@@ -311,7 +334,7 @@ impl Editor {
             }
         }
 
-        // slot 4: tabulka prvků (ukazuje vybraný prvek, pokud není C/O/H)
+        
         let other = match self.tool {
             Tool::Add(s) if !["C", "O", "H"].contains(&s) => Some(s),
             _ => None,
@@ -333,6 +356,7 @@ impl Editor {
             self.bonds.clear();
             self.bond_start = None;
             self.dragging = None;
+            self.selected = None;
         }
         if button(cell(8), "Auto H", self.auto_h, p) {
             self.auto_h = !self.auto_h;
@@ -374,22 +398,63 @@ impl Editor {
         Some((Molecule { atoms, bonds }, root)) 
     }
 
+    fn bond_order_sum(&self, i: usize) -> u8 {
+        self.bonds
+            .iter()
+            .filter(|b| b.a == i || b.b == i)
+            .map(|b| match b.order {
+                BondOrder::Single => 1,
+                BondOrder::Double => 2,
+                BondOrder::Triple => 3,
+            })
+            .sum()
+    }
+
     fn implicit_h(&self, i: usize) -> u8 {
         let sym = self.atoms[i].element.symbol();
         if sym == "H" {
             return 0;
         }
         let Some(valence) = default_valence(&sym) else { return 0; };
-        let used: u8 = self
-            .bonds
-            .iter()
-            .filter(|b| b.a == i || b.b == i)
-            .map(|b| match b.order {
-                BondOrder::Single => 1,
-                BondOrder::Double => 2,
-                BondOrder::Triple => 3
-            })
-            .sum();
-        valence.saturating_sub(used)
+        valence.saturating_sub(self.bond_order_sum(i))
+    }
+
+    fn draw_card(&self, i: usize) {
+        let Some(a) = self.atoms.get(i) else { return };
+        let sym = a.element.symbol();
+        let style = style_of(&sym);
+
+        let en = match a.element.pauling_electronegativity() {
+            Some(v) => format!("{v:.2}"),
+            None => "n/a".to_string(),
+        };
+        let (_, max_bonds) = a.element.number_of_bonds();
+
+        let mut rows: Vec<(&str, String)> = vec![
+            ("Atomic number", a.element.atomic_number().to_string()),
+            ("Mass", format!("{:.3} u", a.element.standard_atomic_weight())),
+            ("Electronegativity", en),
+            ("Max. bonds", max_bonds.to_string()),
+            ("Bond orders used", self.bond_order_sum(i).to_string()),
+        ];
+        if self.auto_h {
+            rows.push(("Implicit H", self.implicit_h(i).to_string()));
+        }
+
+        let (w, h) = (270.0, 90.0 + rows.len() as f32 * 24.0);
+        let x = screen_width() - w - 10.0;
+        let y = TOP + 10.0;
+        draw_rectangle(x, y, w, h, Color::from_rgba(250, 250, 250, 240));
+        draw_rectangle_lines(x, y, w, h, 2.0, BLACK);
+
+        draw_circle(x + 34.0, y + 38.0, 24.0, style.color);
+        draw_text(&sym, x + 26.0, y + 46.0, 28.0, BLACK);
+        draw_text(a.element.name(), x + 70.0, y + 46.0, 30.0, BLACK);
+
+        for (k, (label, value)) in rows.iter().enumerate() {
+            let ly = y + 86.0 + k as f32 * 24.0;
+            draw_text(label, x + 14.0, ly, 22.0, DARKGRAY);
+            draw_text(value, x + 190.0, ly, 22.0, BLACK);
+        }
     }
 }
