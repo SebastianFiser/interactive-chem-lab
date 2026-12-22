@@ -16,7 +16,55 @@ pub struct Molecule {
     pub bonds: Vec<Bond>
 }
 
+pub struct MoleculeStats {
+    pub formula: String,
+    pub mass: f64,
+    pub atoms: usize,
+    pub bonds: usize,
+}
+
 impl Molecule {
+
+    pub fn stats(&self) -> MoleculeStats {
+        use std::collections::BTreeMap;
+
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut mass = 0.0;
+        for a in &self.atoms {
+            *counts.entry(a.element.symbol().to_string()).or_insert(0) += 1;
+            mass += a.element.standard_atomic_weight();
+        }
+
+        let mut parts: Vec<String> = Vec::new();
+        let mut push = |sym: &str, n: usize| {
+            parts.push(if n == 1 { sym.to_string() } else { format!("{sym}{n}") });
+        };
+
+        if counts.contains_key("C") {
+            for first in ["C", "H"] {
+                if let Some(&n) = counts.get(first) {
+                    push(first, n);
+                }
+            }
+            for (sym, &n) in &counts {
+                if sym != "C" && sym != "H" {
+                    push(sym, n);
+                }
+            }
+        } else {
+            for (sym, &n) in &counts {
+                push(sym, n);
+            }
+        }
+
+        MoleculeStats {
+            formula: parts.concat(),
+            mass,
+            atoms: self.atoms.len(),
+            bonds: self.bonds.len(),
+        }
+    }
+
     pub fn add_bond(&mut self, a: usize, b: usize, bond_order: BondOrder) -> Result<(), String> {
         if a >= self.atoms.len() || b >= self.atoms.len() {
             return Err("Atom index out of bounds".to_string());

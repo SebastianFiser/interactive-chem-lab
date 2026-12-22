@@ -165,6 +165,15 @@ async fn main() {
             }
         }
 
+        let stats = match tab {
+            Tab::Library => Some(molecules[current].1.stats()),
+            Tab::Preview => preview.as_ref().map(|m| m.stats()),
+            Tab::Editor => None,
+        };
+        if let Some(s) = &stats {
+            ui::draw_molecule_card(s, screen_width() - 280.0, TOP + 10.0);
+        }
+
         let tw = w / 3.0;
         let tabs = [(Tab::Library, "Library"), (Tab::Editor, "Editor"), (Tab::Preview, "3D preview")];
         for (k, (t, label)) in tabs.iter().enumerate() {

@@ -5,7 +5,7 @@ use crate::chemistry::bond::{Bond, BondOrder};
 use crate::chemistry::molecule::Molecule;
 use std::str::FromStr;
 use crate::rendering::element_style::{style_of, ROWS};
-use crate::ui::{button, pointer, Pointer};
+use crate::ui::{button, pointer, Pointer, draw_molecule_card};
 
 const ATOM_R: f32 = 26.0;
 pub const TOP: f32 = 56.0;  
@@ -150,6 +150,11 @@ impl Editor {
         if let Some(i) = self.dragging.or(self.hover).or(pinned) {
             self.draw_card(i);
         }
+
+        if let Some((m, _)) = self.to_molecule() {
+            draw_molecule_card(&m.stats(), 10.0, TOP + 10.0);
+        }
+
         self.table(&p);
 
         if let Some(sym) = self.drag_sym {
