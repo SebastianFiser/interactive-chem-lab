@@ -22,6 +22,8 @@ struct State {
     prev_down: bool,
     sample: Option<HandSample>,
     child: Option<Child>,
+    filter_x: crate::filter::OneEuro,
+    filter_y: crate::filter::OneEuro,
 }
 
 thread_local! {
@@ -46,6 +48,8 @@ pub fn init() {
             pinch: false,
             prev_down: false,
             sample: None,
+            filter_x: crate::filter::OneEuro::new(1.0, 5.0),
+            filter_y: crate::filter::OneEuro::new(1.0, 0.5),
             child: spawn_tracker()
         });
     });
@@ -110,8 +114,8 @@ pub fn update() {
             let v: Vec<&str> = msg.split_whitespace().collect();
             if v.len() == 4 {
                 let present = v[0] == "1";
-                let x = v[1].parse::<f32>().unwrap_or(0.0);
-                let y = v[2].parse::<f32>().unwrap_or(0.0);
+                let x = st.filter_x.filter(v[1].parse::<f32>().unwrap_or(0.0));
+                let y = st.filter_y.filter(v[2].parse::<f32>().unwrap_or(0.0));
                 st.pinch = v[3] == "1";
                 if present {
                     st.target = vec2(x, y);
@@ -129,6 +133,8 @@ pub fn update() {
         }
         if !st.present {
             st.pinch = false;
+            st.filter_x.reset();
+            st.filter_y.reset();
         }
 
         st.pos += (st.target - st.pos) * 0.35;

@@ -3,6 +3,7 @@ mod rendering;
 mod ui;
 mod editor;
 mod hand;
+mod filter;
 use macroquad::prelude::*;
 use chemistry::molecule::{library, Molecule};
 use rendering::molecule_view::draw_molecule;
