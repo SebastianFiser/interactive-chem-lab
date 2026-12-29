@@ -6,6 +6,9 @@ use crate::chemistry::molecule::Molecule;
 use std::str::FromStr;
 use crate::rendering::element_style::{style_of, ROWS};
 use crate::ui::{button, pointer, Pointer, draw_molecule_card};
+mod storage;
+mod dialogs;
+mod history;
 
 const ATOM_R: f32 = 26.0;
 pub const TOP: f32 = 56.0;  
@@ -30,11 +33,13 @@ enum Tool {
     Erase,
 }
 
+#[derive(Clone)]
 struct DraftAtom {
     element: RsElement,
     pos: Vec2,
 }
 
+#[derive(Clone)]
 struct DraftBond {
     a: usize,
     b: usize,
@@ -55,6 +60,8 @@ pub struct Editor {
     auto_h: bool,
     selected: Option<usize>,
     hover: Option<usize>,
+    dialog: dialogs::Dialog,
+    history: Vec<(Vec<DraftAtom>, Vec<DraftBond>)>,
 }
 
 impl Editor {
@@ -73,6 +80,8 @@ impl Editor {
             auto_h: true,
             selected: None,
             hover: None,
+            dialog: Default::default(),
+            history: Vec::new(),
         }
     }
 
@@ -106,15 +115,17 @@ impl Editor {
             && !(self.table_open && panel.contains(p.pos));
 
         let (_, wheel) = mouse_wheel();
-        if wheel != 0.0 && in_canvas {
+        let active = !self.dialog_open();
+
+        if active && wheel != 0.0 && in_canvas {
             let before = self.to_world(p.pos);
             self.zoom = (self.zoom * if wheel > 0.0 { 1.1 } else { 1.0/1.1}).clamp(0.15, 4.0);
             self.offset = p.pos - before * self.zoom;
         }
-        if is_mouse_button_pressed(MouseButton::Right) && in_canvas {
+        if active && is_mouse_button_pressed(MouseButton::Right) && in_canvas {
             self.pan_last = Some(p.pos);
         }
-        if is_mouse_button_down(MouseButton::Right) {
+        if active && is_mouse_button_down(MouseButton::Right) {
             if let Some(last) = self.pan_last {
                 self.offset += p.pos - last;
                 self.pan_last = Some(p.pos);
@@ -127,7 +138,7 @@ impl Editor {
             self.fit();
         }
 
-        if p.pressed && in_canvas {
+        if active && p.pressed && in_canvas {
             self.on_press(self.to_world(p.pos));
         }
 
@@ -178,6 +189,7 @@ impl Editor {
 
     fn add_atom(&mut self, sym: &str, pos: Vec2) {
         if let Ok(element) = RsElement::from_str(sym) {
+            self.snapshot();
             self.atoms.push(DraftAtom { element, pos });
         }
     }
@@ -186,6 +198,7 @@ impl Editor {
         let hit = self.atom_at(pos);
         match self.tool {
             Tool::Move => {
+                self.snapshot();
                 self.dragging = hit;
                 self.selected = hit;
             },
@@ -196,6 +209,7 @@ impl Editor {
             }
             Tool::Bond => {
                 if let Some(i) = hit {
+                    self.snapshot();
                     match self.bond_start.take() {
                         Some(s) if s != i => self.toggle_bond(s, i),
                         _ => self.bond_start = Some(i),
@@ -204,6 +218,7 @@ impl Editor {
             }
             Tool::Erase => {
                 if let Some(i) = hit {
+                    self.snapshot();
                     self.remove_atom(i);
                 }
             }

@@ -4,11 +4,13 @@ mod ui;
 mod editor;
 mod hand;
 mod filter;
+use elements_rs::Element::Ta;
 use macroquad::prelude::*;
 use chemistry::molecule::{library, Molecule};
 use rendering::molecule_view::draw_molecule;
 use ui::{button, pointer};
 use editor::{Editor, TOP};
+
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab { Library, Editor, Preview }
@@ -100,6 +102,11 @@ async fn main() {
     let mut preview_validation = None;
     let mut tab = Tab::Editor;
     let mut orbit = Orbit::new();
+    let mut slice_view =
+        rendering::slice::SliceView::load(std::path::Path::new("h2_test.cube"))
+            .map_err(|e| eprintln!("Cube: {e}"))
+            .ok();
+    let mut show_slice = false;
     hand::init();
     loop {
         hand::update();
@@ -189,7 +196,22 @@ async fn main() {
                 }
             }
         }
+
         hand::draw_cursor();
+
+        editor.handle_undo();
+        if Tab::Editor == tab{
+            editor.dialogs();
+        }
+
+        if is_key_pressed(KeyCode::F1) {
+            show_slice = !show_slice;
+        }
+        if show_slice {
+            if let Some(view) = slice_view.as_mut() {
+                view.draw();
+            }
+        }
         next_frame().await
     }
 }

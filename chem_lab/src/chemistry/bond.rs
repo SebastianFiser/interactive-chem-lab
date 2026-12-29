@@ -1,10 +1,12 @@
-#[derive(Debug, Clone, Copy)]
+use serde::{Serialize, Deserialize};
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
 pub struct Bond {
     pub atoms: [usize; 2],
     pub bond_order: BondOrder
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
 pub enum BondOrder {
     Single,
     Double,

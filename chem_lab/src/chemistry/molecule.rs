@@ -10,12 +10,15 @@ use crate::chemistry::bond::{Bond, BondOrder};
 
 use std::collections::VecDeque;
 use super::vec3::*;
+use serde::{Serialize, Deserialize};
 
+#[derive(Serialize, Deserialize)]
 pub struct Molecule {
     pub atoms: Vec<Atom>,
     pub bonds: Vec<Bond>
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct MoleculeStats {
     pub formula: String,
     pub mass: f64,

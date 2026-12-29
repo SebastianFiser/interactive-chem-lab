@@ -26,3 +26,6 @@ rustc-ice-*.txt
 #python stuff
 .venv/
 *.task
+
+.saves/
+*.cube
