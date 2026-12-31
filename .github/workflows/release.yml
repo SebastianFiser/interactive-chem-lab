@@ -1,29 +1,31 @@
 name: release
 on:
-    push:
-        tags: ["v*"]
+  push:
+    tags: ["v*"]
 permissions:
-    contents: write
+  contents: write
 jobs:
-    build:
-        strategy:
-            matrix:
-                os: [ubuntu-latest, widnows-latest]
-        runs-on: ${{ matrix.os }}
-        steps:
-            - uses: actions/checkout@v4
-            - if: runner.os == 'Linux'
-              run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
-            - run: cargo build --release
-            - shell: bash
-              run: |
-                mkdir dist
-                cp target/release/chem_lab* h2_test.cube README.md dist/
-                rm -f dist/*.d
-                cp -r hand dist/
-                cd dist
-                if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../chem_lab-windows.zip .; else tar czf ../chem_lab-linux.tar.gz .; fi
-            - uses: softprops/action-gh-release@v2
-              with:
-                files: chem_lab-*
-            
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: chem_lab
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+      - run: cargo build --release
+      - shell: bash
+        run: |
+          mkdir dist
+          cp target/release/chem_lab* h2_test.cube ../README.md dist/
+          rm -f dist/*.d
+          cp -r hand dist/
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../chem_lab-windows.zip .; else tar czf ../chem_lab-linux.tar.gz .; fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: chem_lab/chem_lab-*
