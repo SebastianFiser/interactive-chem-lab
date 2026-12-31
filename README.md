@@ -36,8 +36,8 @@ needs Python3 and a webcam
 set CHEM_NO_TRACKER = 1 to run withouth it
 
 ## Controls
-|---|---|
 |Key|Action|
+|---|---|
 |Ctrl + S / ctrl + O | Save / load molecule |
 |Ctrl + Z | Undo|
 |F1|Density slice (Up/down: Layer)|
