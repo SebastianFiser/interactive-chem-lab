@@ -107,6 +107,12 @@ async fn main() {
             .map_err(|e| eprintln!("Cube: {e}"))
             .ok();
     let mut show_slice = false;
+    let mut cloud = rendering::cloud::CloudView::new(
+        chemistry::cube::CubeGrid::load(std::path::Path::new("h2_test.cube"))
+            .map_err(|e| eprintln!("Cube: {e}"))
+            .ok()
+    );
+    let mut show_cloud = false;
     hand::init();
     loop {
         hand::update();
@@ -211,6 +217,12 @@ async fn main() {
             if let Some(view) = slice_view.as_mut() {
                 view.draw();
             }
+        }
+        if is_key_pressed(KeyCode::F2) {
+            show_cloud = !show_cloud;
+        }
+        if show_cloud {
+            cloud.draw();
         }
         next_frame().await
     }

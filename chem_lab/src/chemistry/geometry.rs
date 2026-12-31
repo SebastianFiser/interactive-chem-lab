@@ -48,6 +48,8 @@ pub fn electron_domains(neighbors: usize, valence: u8, bond_order_sum: u8) -> us
     neighbors + lone_pairs(valence, bond_order_sum) as usize
 }
 
+//if zou find this, im sorry for for your eyes trying to uderstand this whatever, avg coding experience iin anything else than pyhtn ngl
+
 pub fn place_neighbors(
     center: Vec3,
     bond_lengths: &[f32],
