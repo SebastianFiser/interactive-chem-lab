@@ -21,17 +21,17 @@ get the latest build from releases, unpack and run within the folder
 - Windows: chem_lab.exe
 
 ## Build from source
-´´´
-    cd chem_lab
-    cargo run --release
+´´´bash
+cd chem_lab
+cargo run --release
 ´´´
 
 ## Hand Control
 needs Python3 and a webcam
-´´´
-    cd hand
-    python3 -m venv .venv
-    .venv/bin/pip install mediapipe opencv-python
+´´´bash
+cd hand
+python3 -m venv .venv
+.venv/bin/pip install mediapipe opencv-python
 ´´´
 set CHEM_NO_TRACKER = 1 to run withouth it
 
