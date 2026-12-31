@@ -28,4 +28,3 @@ rustc-ice-*.txt
 *.task
 
 .saves/
-*.cube
